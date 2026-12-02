@@ -8,6 +8,19 @@ from cairn_journey import BrowserError, BrowserTimeout, Course, SignInNotStarted
 import nhanes_desktop as desktop
 
 
+class SavedExecutionTests(unittest.TestCase):
+    def test_saved_output_must_match_every_executed_cell(self):
+        cell = dict(id='load', source=['load()'], execution_count=1,
+                    outputs=[dict(output_type='stream', text=['NHANES_NATIVE_OK 192'])])
+        authored = {'load':'load()'}
+        desktop.verify_saved_execution([cell], authored)
+        for invalid in ([], [cell, cell], [dict(cell, id='other')], [dict(cell, source=['old()'])],
+                        [dict(cell, execution_count=None)], [dict(cell, outputs=[])],
+                        [dict(cell, outputs=[dict(output_type='error')])]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                desktop.verify_saved_execution(invalid, authored)
+
+
 class FirstUseControls(unittest.TestCase):
     def setUp(self):
         self.quiet = {'control_jobs': 0, 'control_attempts': 0}

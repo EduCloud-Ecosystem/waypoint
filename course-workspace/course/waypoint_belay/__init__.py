@@ -85,6 +85,14 @@ def assignment(config):
     return (config.roster_profile['exercise_id'], config.roster_profile['exercise_version']) if config.roster_profile else ASSIGNMENT_PROFILES[config.profile]
 
 
+def checkpoint_route(config, path):
+    if path == '/checkpoint' and config.roster_profile:
+        exercise, version = assignment(config)
+        if exercise == 'info511-nhanes-wrangling':
+            return f'/api/classroom/{exercise}/{version}'
+    return path
+
+
 def studio_enabled(config, env):
     """Presentation opt-in only; it grants no course or model authority."""
     return (env.get('WORKSPACE_STUDIO_PROFILE') == 'info511-nhanes-v1'
@@ -337,6 +345,7 @@ def _load_jupyter_server_extension(serverapp):
 
         async def proxy(self, method, path):
             self.local(api=True)
+            path = checkpoint_route(config, path)
             if self.request.query or not allowed_route(method, path, profile=config.profile, bound_assignment=assignment(config)):
                 raise HTTPError(404)
             if len(self.request.body) > MAX_REQUEST:

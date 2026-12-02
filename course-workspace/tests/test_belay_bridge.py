@@ -28,6 +28,18 @@ class BelayBridgeTests(unittest.TestCase):
             WORKSPACE_BELAY_ASSET_ROOT=str(self.root), WORKSPACE_BELAY_LEARNER_ID='edu:2')
         self.config = bridge.configuration(self.env)
 
+    def test_checkpoint_uses_operator_bound_roster_assignment(self):
+        config = replace(self.config, roster_profile={
+            'exercise_id':'info511-nhanes-wrangling', 'exercise_version':'course-revision-2'})
+        path = bridge.checkpoint_route(config, '/checkpoint')
+        self.assertEqual(path, '/api/classroom/info511-nhanes-wrangling/course-revision-2')
+        for method in ('GET', 'POST'):
+            self.assertTrue(bridge.allowed_route(method, path, bound_assignment=bridge.assignment(config)))
+            for other in (self.config, replace(config, roster_profile={
+                    'exercise_id':'another-exercise','exercise_version':'v2'})):
+                self.assertFalse(bridge.allowed_route(method, bridge.checkpoint_route(other, '/checkpoint'),
+                                                      bound_assignment=bridge.assignment(other)))
+
     def test_studio_requires_operator_opt_in_and_exact_roster_task(self):
         opt = {'WORKSPACE_STUDIO_PROFILE':'info511-nhanes-v1'}
         profile = dict(zip(('exercise_id','exercise_version'), bridge.ASSIGNMENT_PROFILES['nhanes-v1']))

@@ -52,11 +52,10 @@
   // The authenticated server owns the policy, revision and grant checks.
   if (profile.exercise_id === 'info511-nhanes-wrangling') {
     el('checkpoint-panel').hidden = false;
-    const path = base + '/api/classroom/' + encodeURIComponent(profile.exercise_id) + '/' + encodeURIComponent(profile.exercise_version);
     async function checkpointRequest(body) {
       const headers = await window.BelayAuth.headers(base);
       if (body) headers['Content-Type'] = 'application/json';
-      const r = await fetch(path, {method:body ? 'POST' : 'GET', headers, credentials:'same-origin', cache:'no-store', redirect:'error', ...(body ? {body:JSON.stringify(body)} : {})});
+      const r = await fetch(base + '/checkpoint', {method:body ? 'POST' : 'GET', headers, credentials:'same-origin', cache:'no-store', redirect:'error', ...(body ? {body:JSON.stringify(body)} : {})});
       if (!r.ok) throw Error('Checkpoint could not be confirmed. Your notebook is unchanged. Retry the checkpoint or continue without AI.');
       return r.json();
     }
