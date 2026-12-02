@@ -34,6 +34,20 @@ LIVE_BELAY_PIN = 'fc3e0cc7fe04137c8ff9fe57d194aa2b9a9acc81'
 STUB_CAIRN_PIN = '533c16a414b9fef1979d0de783b3436f31dd03a7'
 
 
+def verify_saved_execution(codes, authored):
+    if not codes:
+        raise ValueError('Notebook save did not complete within 15 seconds')
+    if len(codes) != len(authored) or {c['id'] for c in codes} != set(authored):
+        raise ValueError('Saved notebook is missing or repeating an expected code cell')
+    for cell in codes:
+        if type(cell['execution_count']) is not int or any(o['output_type']=='error' for o in cell['outputs']):
+            raise ValueError('Saved notebook contains an unexecuted or failed code cell')
+        if ''.join(cell['source']) != authored[cell['id']]:
+            raise ValueError('Saved notebook differs from the executed source')
+    if not any('NHANES_NATIVE_OK 192' in ''.join(o.get('text', [])) for c in codes for o in c['outputs']):
+        raise ValueError('Saved notebook is missing the expected NHANES output')
+
+
 def verify_passive_navigation(tutor, initial_counts, notebook_path, initial_bytes):
     if not (tutor.counts() == initial_counts == {'control_jobs': 0, 'control_attempts': 0}):
         raise ValueError('tour and notes require zero tutor jobs and attempts before and after navigation')
@@ -325,15 +339,12 @@ def main():
                     codes=[c for c in actual['cells'] if c['cell_type']=='code']
                     if codes and all(type(c['execution_count']) is int and ''.join(c['source'])==authored[c['id']] for c in codes):break
                     page.wait_for_timeout(100)
+                verify_saved_execution(codes, authored)
                 if args.verify_learner_starter:
                     saved = {c['id']: ''.join(c['source']) for c in actual['cells']}
                     for key in ('schema-prediction', 'unit-prediction'):
                         if saved[key].strip() != predictions[key].strip():
                             raise ValueError(f'{key} was not saved')
-                assert codes, 'Notebook save did not complete within 15 seconds'
-                assert all(type(c['execution_count']) is int and not any(o['output_type']=='error' for o in c['outputs']) for c in codes)
-                assert all(''.join(c['source'])==authored[c['id']] for c in codes)
-                assert any('NHANES_NATIVE_OK 192' in ''.join(o.get('text',[])) for c in codes for o in c['outputs'])
                 report['observed_output']='NHANES_NATIVE_OK 192'
                 files=saved_files(work,profile=NHANES);report['saved_manifest']=manifest(files)
                 if args.verify_studio_ui:
