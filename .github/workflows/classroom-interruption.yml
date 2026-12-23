@@ -1,0 +1,58 @@
+name: Classroom interruption recovery
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['course-workspace/**', '.github/workflows/classroom-interruption.yml', '.github/workflows/course-rehearsal.yml']
+permissions:
+  contents: read
+concurrency:
+  group: classroom-interruption-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  recover:
+    name: Real Jupyter interruption and cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install the locked controller Docker client
+        run: python -m pip install --require-hashes -r course-workspace/hub/requirements.txt
+      - name: Build a unique disposable course image
+        run: |
+          tag="waypoint-interruption:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build -t "$tag" \
+            --label "org.waypoint.interruption=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" course-workspace/course
+          docker image inspect --format '{{.Id}}' "$tag" > "$RUNNER_TEMP/interruption.id"
+      - name: Interrupt provisioning under both watchdogs
+        timeout-minutes: 10
+        run: |
+          sudo "$(command -v python)" course-workspace/rehearsal/verify_interruption.py \
+            --image "$(cat "$RUNNER_TEMP/interruption.id")" --output "$RUNNER_TEMP/interruption.json"
+      - name: Recover the sanitized report and verify disposal of this run's image
+        if: always()
+        run: |
+          if sudo test -f "$RUNNER_TEMP/interruption.json"; then
+            sudo chmod 644 "$RUNNER_TEMP/interruption.json"
+          fi
+          if test -s "$RUNNER_TEMP/interruption.id"; then
+            id=$(cat "$RUNNER_TEMP/interruption.id")
+            owner=$(docker image inspect -f '{{ index .Config.Labels "org.waypoint.interruption" }}' "$id")
+            test "$owner" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            docker image rm --no-prune "$id"
+            images=$(docker image ls -aq --no-trunc --filter "label=org.waypoint.interruption=$owner")
+            test -z "$images"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: synthetic-interruption-recovery
+          path: ${{ runner.temp }}/interruption.json
+          if-no-files-found: error
+          retention-days: 7

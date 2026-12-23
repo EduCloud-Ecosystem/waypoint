@@ -194,3 +194,32 @@ preserves the running peer; an agent restart is tested after explicitly stopping
 that peer. The bounded `REMOTE-WORKERS-PASS.json` requires clean unchanged source
 and verified owned cleanup. This does not exercise Docker, Python/R notebooks,
 encrypted backup transfer, production activation or actual host isolation.
+
+## Classroom interruption recovery
+
+Waypoint maintainers own this recurring regression check for PR #85
+(`77e19fb77313794c7760056425919898df8c191b`). It runs with the synthetic course
+rehearsal on relevant pull requests and manual runs, and independently on
+matching pushes to main. To repeat just this check on a disposable GitHub
+runner, use `gh workflow run classroom-interruption.yml --ref main`. Use
+`gh workflow run course-rehearsal.yml --ref main` for the complete release
+check. Verify the run's source revision before accepting either result.
+
+The job builds the course image and runs real Jupyter servers and Python
+kernels on private Docker networks. A two-user Hub API fixture and explicit
+guardian observations isolate provisioning from the separate sign-in and
+Cairn journey. For each watchdog the harness kills the provisioning process
+after Docker create and again after start. It compares Docker inventory with
+Waypoint ownership, defers one failed removal, retries, sends a stale stop,
+checks the uninterrupted peer, reopens saved notebook bytes and lets the
+heartbeat expire. No learner accounts, published ports or model calls are
+needed. This small synthetic workload cannot establish seat capacity.
+
+Require the green job **and** the matching `synthetic-interruption-recovery`
+artifact with PASS, both supervisors complete, verified cleanup and zero
+remaining containers, networks and volumes. The separate image disposal
+step must also succeed. Retain failed reports and logs. Missing evidence,
+unverified cleanup or a timeout blocks acceptance. Inspect only the affected
+run's resources and ownership before any cleanup. Never prune the host.
+Revert the check-only change if the harness itself is faulty, retain #85
+and repeat the isolated check before claiming recovery coverage.
