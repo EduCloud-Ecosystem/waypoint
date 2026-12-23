@@ -551,6 +551,27 @@ class WorkerRuntimeTests(unittest.TestCase):
         self.assertTrue(self.fixture.client.containers.get(peer['server_id']).attrs['State']['Running'])
         self.assertNotEqual(self.spawn()['server_id'], orphan.id)
 
+    def test_abandoned_remove_errors_are_bounded_and_preserve_worker(self):
+        self.heartbeat(); self.heartbeat('course-peer')
+        orphan = self.fixture.client.containers.get(self.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        peer = self.spawn('course-peer')
+        with patch.object(orphan, 'remove', side_effect=OSError('private detail')) as remove:
+            with self.assertLogs('runtime_authority', level='WARNING') as logs:
+                for _ in range(5):
+                    self.runtime.supervision_tick()
+        self.assertEqual(remove.call_count, 3)
+        self.assertIn('exhausted', str(logs.output))
+        self.assertNotIn('private detail', str(logs.output))
+        self.assertFalse(self.runtime.failed.is_set())
+        self.assertTrue(self.fixture.client.containers.get(peer['server_id']).attrs['State']['Running'])
+        # A stale heartbeat still enforces shutdown after the retry limit.
+        self.fixture.now = 104
+        self.heartbeat('course-peer')
+        self.runtime.supervision_tick()
+        self.assertNotIn(orphan.id, self.fixture.client.containers.items)
+        self.assertTrue(self.fixture.client.containers.get(peer['server_id']).attrs['State']['Running'])
+
     def test_autonomous_supervisor_stops_expired_course_preserving_fresh_peer(self):
         self.heartbeat(); self.heartbeat('course-peer'); source = self.spawn(); peer = self.spawn('course-peer')
         self.fixture.now = 104; self.heartbeat('course-peer')

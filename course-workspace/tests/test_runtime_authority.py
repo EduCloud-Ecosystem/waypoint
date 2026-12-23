@@ -948,6 +948,45 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(peer.actions, ['start'])
         self.assertEqual(orphan.actions, ['start'])
 
+    def test_abandoned_remove_error_defers_and_rechecks_later_endpoints(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        peer = f.spawn('bob')
+        later = f.spawn(course='course-peer')
+        f.client.containers.get(later['server_id']).attrs['HostConfig']['Privileged'] = True
+        with patch.object(orphan, 'remove', side_effect=OSError('private docker detail')):
+            with self.assertLogs('runtime_authority', level='WARNING') as logs:
+                f.dispatcher.supervision_tick()
+        self.assertNotIn('private docker detail', str(logs.output))
+        self.assertIn(orphan.id, f.client.containers.items)
+        self.assertNotIn(later['server_id'], f.client.containers.items)
+        f.dispatcher.supervision_tick()
+        self.assertNotIn(orphan.id, f.client.containers.items)
+        self.assertEqual(f.spawn('bob'), peer)
+
+    def test_abandoned_remove_error_cannot_hide_failed_inventory(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        def fail(**kwargs):
+            orphan.attrs['Config']['Labels']['unexpected'] = 'foreign'
+            raise OSError('unconfirmed removal')
+        with patch.object(orphan, 'remove', side_effect=fail):
+            self.refuses('runtime_container_scope_invalid', f.dispatcher.supervision_tick)
+
+    def test_abandoned_remove_lost_reply_proves_absence(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        original = orphan.remove
+        def lost(**kwargs):
+            original(**kwargs)
+            raise TimeoutError('lost response')
+        with patch.object(orphan, 'remove', side_effect=lost):
+            f.dispatcher.supervision_tick()
+        self.assertNotIn(orphan.id, f.client.containers.items)
+
     def test_watchdog_reuses_owned_inventory_but_rescans_after_removal(self):
         f = self.fixture; result = f.spawn(); peer = f.spawn(course='course-peer')
         container = f.client.containers.get(result['server_id'])
