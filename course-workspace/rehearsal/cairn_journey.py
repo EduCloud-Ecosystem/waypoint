@@ -18,7 +18,7 @@ import requests
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 from webhook_relay import WebhookRelay
 
-FORGEJO_IMAGE = 'codeberg.org/forgejo/forgejo:16.0.5@sha256:cf5f5ae6acf2ababca0ee3d255705b83a47f35b25e07fc931d694d60664053fe'
+FORGEJO_IMAGE = 'codeberg.org/forgejo/forgejo:16.0.7@sha256:c0fddfc04075e4198cc8e075fe6a1182984a5a7d5951c3a3c39b7fba2f10fbce'
 SOLUTION = 'def answer():\n    return 5\n'
 
 if not __debug__:
