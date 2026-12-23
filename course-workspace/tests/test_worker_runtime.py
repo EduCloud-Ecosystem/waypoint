@@ -540,6 +540,17 @@ class WorkerRuntimeTests(unittest.TestCase):
         Path(self.config['courses'][self.worker]['course-main']['runtime_path']).write_bytes(b'changed immutable runtime')
         self.refuses(self.spawn); self.assertEqual(self.backend.containers(self.worker, 'course-main'), [])
 
+    def test_worker_reaps_abandoned_create_but_keeps_running_peer(self):
+        self.heartbeat(); self.heartbeat('course-peer')
+        source = self.spawn(); peer = self.spawn('course-peer')
+        orphan = self.fixture.client.containers.get(source['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        self.runtime.supervision_tick()
+        self.assertNotIn(orphan.id, self.fixture.client.containers.items)
+        self.assertEqual(orphan.actions[1:], [('remove', False, False)])
+        self.assertTrue(self.fixture.client.containers.get(peer['server_id']).attrs['State']['Running'])
+        self.assertNotEqual(self.spawn()['server_id'], orphan.id)
+
     def test_autonomous_supervisor_stops_expired_course_preserving_fresh_peer(self):
         self.heartbeat(); self.heartbeat('course-peer'); source = self.spawn(); peer = self.spawn('course-peer')
         self.fixture.now = 104; self.heartbeat('course-peer')

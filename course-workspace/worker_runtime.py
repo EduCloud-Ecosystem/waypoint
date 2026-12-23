@@ -169,6 +169,8 @@ class WorkerRuntime:
             if not valid:
                 logging.getLogger(__name__).warning('Worker runtime stopping owned learners: stale_or_changed')
                 self.backend._stop_observed(self.worker, course, containers)
+            else:
+                self.backend._reap_unstarted(self.worker, course, epoch, containers)
 
     def supervision_tick(self):
         if self.failed.is_set(): raise WorkerError('worker_session_closed')

@@ -679,6 +679,29 @@ class DockerBackend:
         for container in containers: self.remove(container, worker, course)
         if self.containers(worker, course): refuse('runtime_quiescence_unverified')
 
+    @staticmethod
+    def _unstarted(container):
+        state = container.attrs['State']
+        return state.get('Status') == 'created' and state.get('Running') is False
+
+    def _reap_unstarted(self, worker, course, epoch, containers):
+        # Spawn holds this same endpoint lock through CREATE and START. A
+        # verified create left here has no in-flight Waypoint start. Preserve
+        # exited servers for Hub poll and running servers for lost-reply retry.
+        removed = set()
+        for container in containers:
+            if not self._unstarted(container):
+                continue
+            if self.verified_container(container, worker, course, check_policy=True)[1] != epoch:
+                refuse('runtime_cached_epoch_invalid')
+            if self._unstarted(container):
+                # Exact ID only. Never stop a late start or delete a home.
+                container.remove(v=False, force=False)
+                removed.add(container.id)
+        if removed and any(item.id in removed or self._unstarted(item)
+                           for item in self.containers(worker, course)):
+            refuse('runtime_quiescence_unverified')
+
     def guardian_identity(self, worker):
         self.daemon()
         item = self.config['guardians'][worker]
@@ -1028,6 +1051,9 @@ class RuntimeDispatcher:
                 if containers:
                     logging.getLogger(__name__).warning('Runtime supervision stopping owned learners: %s', reason)
                 self.backend._stop_observed(worker, course, containers)
+            else:
+                # A failed removal must surface without stopping healthy peers.
+                self.backend._reap_unstarted(worker, course, current['epoch'], containers)
 
     @staticmethod
     def server(container, epoch):
