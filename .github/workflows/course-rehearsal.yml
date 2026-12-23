@@ -5,9 +5,12 @@ on:
     paths:
       - 'course-workspace/**'
       - '.github/workflows/course-rehearsal.yml'
+      - '.github/workflows/classroom-interruption.yml'
 permissions:
   contents: read
 jobs:
+  interruption:
+    uses: ./.github/workflows/classroom-interruption.yml
   bridge:
     name: Saved-file bridge browser boundaries
     runs-on: ubuntu-latest

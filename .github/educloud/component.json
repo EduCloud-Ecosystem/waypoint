@@ -7,6 +7,7 @@
   "required_workflows": [
     "course-workspace.yml",
     "course-rehearsal.yml",
+    "classroom-interruption.yml",
     "authenticated-runtime.yml",
     "institutional-recovery.yml",
     "remote-notebooks.yml",
