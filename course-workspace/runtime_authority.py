@@ -35,6 +35,7 @@ SLUG = re.compile(r'[a-z][a-z0-9-]{0,63}\Z')
 IMAGE = re.compile(r'sha256:[0-9a-f]{64}\Z')
 MAX_RECORD = 256 * 1024
 DOCKER_STOP_SECONDS = 5
+MAX_REAP_ATTEMPTS = 3
 ADMISSION_UNUSED_SNAPSHOT = digest({'purpose': 'unused-runtime-admission-snapshot-v1'})
 ADMISSION_UNUSED_RETAINED = digest({'purpose': 'unused-runtime-admission-retained-v1'})
 
@@ -269,6 +270,7 @@ class DockerBackend:
         self._image_labels_lock = threading.Lock()
         self.database = self.directory / 'runtime-barriers.sqlite'
         self.sentinel = self.directory / 'runtime-state.json'
+        self._reap_failures = {}
         self.home_bindings = {}
         if initialize and not inspect_roots: refuse('runtime_bootstrap_requires_root_inspection')
         if inspect_roots:
@@ -679,6 +681,62 @@ class DockerBackend:
         for container in containers: self.remove(container, worker, course)
         if self.containers(worker, course): refuse('runtime_quiescence_unverified')
 
+    @staticmethod
+    def _unstarted(container):
+        state = container.attrs['State']
+        return state.get('Status') == 'created' and state.get('Running') is False
+
+    def _reap_unstarted(self, worker, course, epoch, containers):
+        # Spawn holds this same endpoint lock through CREATE and START. A
+        # verified create left here has no in-flight Waypoint start. Preserve
+        # exited servers for Hub poll and running servers for lost-reply retry.
+        endpoint = (worker, course)
+        previous = self._reap_failures.get(endpoint, {})
+        pending = {}
+        removed = set()
+        for container in containers:
+            if not self._unstarted(container):
+                continue
+            attempts = previous.get(container.id, 0)
+            if attempts >= MAX_REAP_ATTEMPTS:
+                pending[container.id] = attempts
+                continue
+            if self.verified_container(container, worker, course, check_policy=True)[1] != epoch:
+                refuse('runtime_cached_epoch_invalid')
+            if not self._unstarted(container):
+                continue
+            try:
+                # Docker API and transport errors derive from OSError via
+                # requests. Never suppress verification or stop-path failures.
+                container.remove(v=False, force=False)
+            except OSError:
+                pending[container.id] = attempts + 1
+            else:
+                removed.add(container.id)
+        if removed or pending != previous:
+            pending = self._confirm_reap(worker, course, epoch, removed, pending, previous)
+        self._reap_failures[endpoint] = pending
+
+    def _confirm_reap(self, worker, course, epoch, removed, pending, previous):
+        # A lost reply may still have removed the exact ID. Defer only a
+        # reverified, unchanged, unstarted container after a removal error.
+        remaining = {}
+        for item in self.containers(worker, course):
+            if item.id in removed:
+                refuse('runtime_quiescence_unverified')
+            if item.id not in pending:
+                if self._unstarted(item):
+                    refuse('runtime_quiescence_unverified')
+                continue
+            if (self.verified_container(item, worker, course, check_policy=True)[1] != epoch
+                    or not self._unstarted(item)):
+                refuse('runtime_quiescence_unverified')
+            attempts = remaining[item.id] = pending[item.id]
+            if attempts != previous.get(item.id):
+                outcome = 'exhausted' if attempts >= MAX_REAP_ATTEMPTS else 'deferred'
+                logging.getLogger(__name__).warning('Unstarted learner removal %s after %d attempts', outcome, attempts)
+        return remaining
+
     def guardian_identity(self, worker):
         self.daemon()
         item = self.config['guardians'][worker]
@@ -1028,6 +1086,9 @@ class RuntimeDispatcher:
                 if containers:
                     logging.getLogger(__name__).warning('Runtime supervision stopping owned learners: %s', reason)
                 self.backend._stop_observed(worker, course, containers)
+            else:
+                # A failed removal must surface without stopping healthy peers.
+                self.backend._reap_unstarted(worker, course, current['epoch'], containers)
 
     @staticmethod
     def server(container, epoch):

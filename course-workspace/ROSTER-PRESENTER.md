@@ -82,7 +82,7 @@ uv pip sync --python "$BELAY_SOURCE/.venv/bin/python" --require-hashes "$BELAY_S
 npm --prefix "$CAIRN_SOURCE/web" ci
 npm --prefix "$CAIRN_SOURCE/web" run build
 .venv/bin/python -m playwright install chromium
-docker pull codeberg.org/forgejo/forgejo:16.0.5@sha256:cf5f5ae6acf2ababca0ee3d255705b83a47f35b25e07fc931d694d60664053fe
+docker pull codeberg.org/forgejo/forgejo:16.0.7@sha256:c0fddfc04075e4198cc8e075fe6a1182984a5a7d5951c3a3c39b7fba2f10fbce
 ```
 
 Supply preloaded immutable `CHECKOUT_IMAGE` and `GRADER_IMAGE` Docker image IDs.

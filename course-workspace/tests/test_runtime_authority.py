@@ -883,6 +883,110 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn('PRIVATE_TEST_CREDENTIAL', ''.join(captured.output))
         self.assertEqual(f.backend.containers('worker-one', 'course-main'), [])
 
+    def test_watchdog_reaps_only_abandoned_create_and_preserves_peer_and_home(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        peer = f.client.containers.get(f.spawn('bob')['server_id'])
+        homes = dict(f.client.volume_items)
+        networks = dict(f.client.networks.items)
+        with patch.object(f.client.containers, 'list', wraps=f.client.containers.list) as inventory:
+            f.dispatcher._supervise_endpoint('worker-one', 'course-main')
+        self.assertEqual(inventory.call_count, 2)
+        self.assertNotIn(orphan.id, f.client.containers.items)
+        self.assertEqual(orphan.actions[1:], [('remove', False, False)])
+        self.assertEqual(f.client.volume_items, homes)
+        self.assertEqual(f.client.networks.items, networks)
+        self.assertEqual(f.spawn('bob')['server_id'], peer.id)
+        self.assertEqual(peer.actions, ['start'])
+
+    def test_watchdog_never_reaps_an_in_flight_create(self):
+        f = self.fixture
+        original = Container.start
+        def before_start(container):
+            container.attrs['State']['Status'] = 'created'
+            self.refuses('runtime_endpoint_lock_busy',
+                         lambda: f.dispatcher._supervise_endpoint('worker-one', 'course-main'))
+            self.assertEqual(container.actions, [])
+            original(container)
+            container.attrs['State']['Status'] = 'running'
+        with patch.object(Container, 'start', before_start):
+            server = f.spawn()
+        f.dispatcher.supervision_tick()
+        self.assertEqual(f.spawn()['server_id'], server['server_id'])
+
+    def test_watchdog_rechecks_before_reaping_a_late_start(self):
+        f = self.fixture
+        server = f.client.containers.get(f.spawn()['server_id'])
+        server.attrs['State'].update(Status='created', Running=False)
+        original = f.backend.verified_container
+        def started(*args, **kwargs):
+            server.attrs['State'].update(Status='running', Running=True)
+            return original(*args, **kwargs)
+        with f.backend.locks([('worker-one', 'course-main')]):
+            with patch.object(f.backend, 'verified_container', side_effect=started):
+                f.backend._reap_unstarted('worker-one', 'course-main', 1, [server])
+        self.assertEqual(server.actions, ['start'])
+        self.assertEqual(f.spawn()['server_id'], server.id)
+
+    def test_watchdog_preserves_exited_server_for_poll(self):
+        f = self.fixture
+        server = f.client.containers.get(f.spawn()['server_id'])
+        server.attrs['State'].update(Status='exited', Running=False, ExitCode=17)
+        f.dispatcher.supervision_tick()
+        self.assertEqual(f.dispatcher.dispatch(f.principal(), 'hub.poll', 'course-main',
+            {'subject': 'alice', 'server_id': server.id, 'epoch': 1}), {'running': False, 'exit_code': 17})
+
+    def test_watchdog_requires_proof_of_abandoned_create_removal(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        peer = f.client.containers.get(f.spawn('bob')['server_id'])
+        with patch.object(orphan, 'remove', return_value=None):
+            self.refuses('runtime_quiescence_unverified',
+                         lambda: f.dispatcher._supervise_endpoint('worker-one', 'course-main'))
+        self.assertEqual(peer.actions, ['start'])
+        self.assertEqual(orphan.actions, ['start'])
+
+    def test_abandoned_remove_error_defers_and_rechecks_later_endpoints(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        peer = f.spawn('bob')
+        later = f.spawn(course='course-peer')
+        f.client.containers.get(later['server_id']).attrs['HostConfig']['Privileged'] = True
+        with patch.object(orphan, 'remove', side_effect=OSError('private docker detail')):
+            with self.assertLogs('runtime_authority', level='WARNING') as logs:
+                f.dispatcher.supervision_tick()
+        self.assertNotIn('private docker detail', str(logs.output))
+        self.assertIn(orphan.id, f.client.containers.items)
+        self.assertNotIn(later['server_id'], f.client.containers.items)
+        f.dispatcher.supervision_tick()
+        self.assertNotIn(orphan.id, f.client.containers.items)
+        self.assertEqual(f.spawn('bob'), peer)
+
+    def test_abandoned_remove_error_cannot_hide_failed_inventory(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        def fail(**kwargs):
+            orphan.attrs['Config']['Labels']['unexpected'] = 'foreign'
+            raise OSError('unconfirmed removal')
+        with patch.object(orphan, 'remove', side_effect=fail):
+            self.refuses('runtime_container_scope_invalid', f.dispatcher.supervision_tick)
+
+    def test_abandoned_remove_lost_reply_proves_absence(self):
+        f = self.fixture
+        orphan = f.client.containers.get(f.spawn()['server_id'])
+        orphan.attrs['State'].update(Status='created', Running=False)
+        original = orphan.remove
+        def lost(**kwargs):
+            original(**kwargs)
+            raise TimeoutError('lost response')
+        with patch.object(orphan, 'remove', side_effect=lost):
+            f.dispatcher.supervision_tick()
+        self.assertNotIn(orphan.id, f.client.containers.items)
+
     def test_watchdog_reuses_owned_inventory_but_rescans_after_removal(self):
         f = self.fixture; result = f.spawn(); peer = f.spawn(course='course-peer')
         container = f.client.containers.get(result['server_id'])
