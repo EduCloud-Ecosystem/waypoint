@@ -15,6 +15,7 @@ import time
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
+FIXTURES = HERE.parent / 'tests' / 'interruption'
 sys.path.insert(0, str(HERE.parent))
 from runtime_authority import Authority, DockerBackend, RuntimeDispatcher, VERSION, bootstrap
 from worker_runtime import WorkerJournal, WorkerRuntime, worker_binding
@@ -113,12 +114,18 @@ class Trial:
             user='1000:1000', read_only=True, cap_drop=['ALL'], security_opt=['no-new-privileges:true'],
             mem_limit='96m', pids_limit=64, **options)
         self.controls[name] = item.id
+        item.reload()
+        if item.attrs['HostConfig'].get('PortBindings') or item.attrs['HostConfig'].get('PublishAllPorts'):
+            raise RuntimeError('published_control_port')
         item.start()
 
     def setup(self):
         net = self.docker.networks.create(self.instance + '-control', internal=True,
                                           labels={INSTANCE: self.instance})
-        self.control('hub', ['python', '-c', (HERE/'interruption_hub.py').read_text()],
+        net.reload()
+        if net.attrs.get('Internal') is not True:
+            raise RuntimeError('network_not_internal')
+        self.control('hub', ['python', '-c', (FIXTURES/'hub.py').read_text()],
                      {INSTANCE: self.instance, KIND: 'hub'}, network=net.name,
                      environment=dict(WAYPOINT_FIXTURE='internal-interruption',
                                       ALICE=self.tokens['alice'], BOB=self.tokens['bob']))
@@ -186,7 +193,7 @@ class Trial:
     def notebook(self, user, cid, action='read'):
         heartbeat(self.dispatcher)
         command = ['docker', '--host', self.socket, 'exec', cid, 'python', '-c',
-                   (HERE/'interruption_probe.py').read_text(), user, action]
+                   (FIXTURES/'probe.py').read_text(), user, action]
         deadline = time.monotonic() + 90
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             try:
@@ -251,7 +258,9 @@ class Trial:
         assert self.notebook('bob', peer) == peer_start
 
     def exercise(self):
+        self.report['stage'] = 'peer_spawn'
         peer = spawn(self.dispatcher, 'bob', self.tokens['bob'])
+        self.report['stage'] = 'peer_save'
         peer_start = self.notebook('bob', peer, 'save')
         peer_only = {'bob': (peer, 'running')}
         self.observe('before', peer_only)
@@ -369,7 +378,8 @@ def main():
                 print('Checking', mode, flush=True)
                 with tempfile.TemporaryDirectory(dir='/tmp') as root:
                     trial = Trial(socket, args.image, Path(root).resolve(), row)
-                    assert trial.docker.images.get(args.image).id == args.image
+                    if trial.docker.images.get(args.image).id != args.image:
+                        raise RuntimeError('image_identity_changed')
                     run_trial(trial)
             report['status'] = 'PASS'
         except Exception as error:

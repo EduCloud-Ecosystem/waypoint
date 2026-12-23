@@ -11,6 +11,8 @@ import websocket
 
 
 def execute(request, url, headers, code):
+    if not url.startswith('http://127.0.0.1:8888/user/'):
+        raise ValueError('loopback_required')
     kernel = request('api/kernels', 'POST', json={'name': 'python3'})['id']
     try:
         endpoint = url.replace('http://', 'ws://') + 'api/kernels/' + kernel + '/channels'
@@ -44,6 +46,8 @@ def execute(request, url, headers, code):
 
 
 def probe(user, action):
+    if user not in ('alice', 'bob') or action not in ('save', 'read'):
+        raise ValueError('invalid_fixture_request')
     prefix = 'http://127.0.0.1:8888/user/' + user + '/'
     http = requests.Session()
     http.trust_env = False

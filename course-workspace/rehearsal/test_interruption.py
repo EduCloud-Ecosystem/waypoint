@@ -111,3 +111,19 @@ class InterruptionControls(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'notebook_probe_failed'):
                 trial.notebook('alice', 'id', 'save')
             self.assertEqual(trial.report['probe_exit'], 54)
+
+    def test_non_internal_network_refused_before_hub(self):
+        trial = self.trial()
+        trial.docker.networks.create.return_value.attrs = {'Internal': False}
+        with self.assertRaisesRegex(RuntimeError, 'network_not_internal'):
+            trial.setup()
+        trial.docker.containers.create.assert_not_called()
+
+    def test_control_with_published_port_cannot_start(self):
+        trial = self.trial()
+        control = trial.docker.containers.create.return_value
+        control.attrs = {'HostConfig': {'PortBindings': {'8081/tcp': [{}]}}}
+        with self.assertRaisesRegex(RuntimeError, 'published_control_port'):
+            trial.control('hub', ['python'], {})
+        control.start.assert_not_called()
+        self.assertEqual(trial.controls['synthetic-hub'], control.id)
